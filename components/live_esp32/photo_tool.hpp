@@ -50,6 +50,15 @@ struct Batch {
   uint64_t generation = 0;
   bool sealed = false, continued = false, cancelled = false;
 
+  // A continuation changes the response ID but keeps the same delegation.
+  bool photo_claimed = false;
+  bool claim_photo() {
+    if (!delegation[0] || !response[0] || cancelled || photo_claimed)
+      return false;
+    photo_claimed = true;
+    return true;
+  }
+
   void clear_response() {
     ++generation;
     calls = {};
@@ -60,6 +69,7 @@ struct Batch {
   void clear() {
     clear_response();
     delegation[0] = 0;
+    photo_claimed = false;
   }
   bool set_delegation(const char *id) {
     if (!id || !*id || strlen(id) >= sizeof(delegation))

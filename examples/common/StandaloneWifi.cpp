@@ -132,6 +132,10 @@ void wifi_init() {
       esp_event_handler_register(IP_EVENT, ESP_EVENT_ANY_ID, event, nullptr));
   ESP_ERROR_CHECK(esp_wifi_start());
   ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
+#ifdef STACKCHAN_OFFLINE
+  // Keep the RF entropy source active. Never scan, associate or start SNTP.
+  return;
+#endif
   esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
   ESP_ERROR_CHECK(esp_netif_sntp_init(&sntp));
   TaskHandle_t worker;

@@ -1,0 +1,7 @@
+#pragma once
+// Dummy configuration for a local compile. Replace only in a private build
+// directory with an authorized WSS host, path, client UUID, raw bearer token
+// (empty if your server needs none), TLS port and protocol version.
+constexpr xiaozhi::Endpoint XIAOZHI{
+    "voice.invalid", "/xiaozhi/v1/", "00000000-0000-4000-8000-000000000001",
+    "dummy-test-token", 443, 1};

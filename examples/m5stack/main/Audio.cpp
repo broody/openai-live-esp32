@@ -1,4 +1,8 @@
 #include "AudioFormat.hpp"
+#ifdef STACKCHAN_FACE
+#include "FacePolicy.hpp"
+#include "FaceSignal.hpp"
+#endif
 #include "Board.hpp"
 #include "bsp/m5stack_core_s3.h"
 #include "esp_codec_dev_defaults.h"
@@ -15,6 +19,20 @@ esp_codec_dev_handle_t speaker = nullptr, microphone = nullptr;
 bool speaker_open = false, microphone_open = false;
 uint32_t starvations = 0;
 portMUX_TYPE counter_lock = portMUX_INITIALIZER_UNLOCKED;
+#ifdef STACKCHAN_FACE
+// auto_clear_after_cb zeros this exact DMA block immediately after on_sent.
+// Never inspect the microphone or the SDK's not-yet-played prebuffer.
+uint32_t last_block = 0;
+bool IRAM_ATTR speaker_sent(i2s_chan_handle_t, i2s_event_data_t *evt, void *) {
+  static uint8_t sequence = 0;
+  auto *pcm = static_cast<const int16_t *>(evt->dma_buf);
+  const auto signal = face::meter(pcm, evt->size / 4, ++sequence);
+  portENTER_CRITICAL_ISR(&counter_lock);
+  last_block = signal;
+  portEXIT_CRITICAL_ISR(&counter_lock);
+  return false;
+}
+#endif
 bool IRAM_ATTR tx_empty(i2s_chan_handle_t, i2s_event_data_t *, void *) {
   portENTER_CRITICAL_ISR(&counter_lock);
   ++starvations;
@@ -22,6 +40,15 @@ bool IRAM_ATTR tx_empty(i2s_chan_handle_t, i2s_event_data_t *, void *) {
   return false;
 }
 } // namespace
+
+#ifdef STACKCHAN_FACE
+uint32_t speaker_level() {
+  portENTER_CRITICAL(&counter_lock);
+  const uint32_t signal = last_block;
+  portEXIT_CRITICAL(&counter_lock);
+  return signal;
+}
+#endif
 
 void audio_init() {
   ESP_ERROR_CHECK(bsp_i2c_init());
@@ -50,6 +77,9 @@ void audio_init() {
   ESP_ERROR_CHECK(i2s_channel_init_std_mode(rx, &format));
   i2s_event_callbacks_t callbacks{};
   callbacks.on_send_q_ovf = tx_empty;
+#ifdef STACKCHAN_FACE
+  callbacks.on_sent = speaker_sent;
+#endif
   ESP_ERROR_CHECK(i2s_channel_register_event_callback(tx, &callbacks, nullptr));
   audio_codec_i2s_cfg_t bus{};
   bus.port = I2S_NUM_0;
@@ -119,6 +149,11 @@ void audio_close(void *) {
   if (speaker_open)
     esp_codec_dev_close(speaker);
   microphone_open = speaker_open = false;
+#ifdef STACKCHAN_FACE
+  portENTER_CRITICAL(&counter_lock);
+  last_block = 0;
+  portEXIT_CRITICAL(&counter_lock);
+#endif
 }
 
 esp_err_t audio_read(void *, int16_t *pcm, size_t samples) {

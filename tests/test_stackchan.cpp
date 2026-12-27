@@ -133,6 +133,18 @@ int main() {
   assert(!response(reply, sizeof(reply), 1, 2));
   std::string wire;
   assert(live_tools::configure(TOOLS_JSON, true, wire));
+#ifdef STACKCHAN_GUARDIAN
+  constexpr int expected_tools = 8;
+  assert(live_tools::declared(wire, "guardian_status"));
+  assert(live_tools::declared(wire, "guardian_request_status"));
+  assert(live_tools::declared(wire, "guardian_review"));
+#else
+  constexpr int expected_tools = 5;
+  assert(!live_tools::declared(wire, "guardian_status"));
+  assert(!live_tools::declared(wire, "guardian_request_status"));
+  assert(!live_tools::declared(wire, "guardian_review"));
+#endif
+  assert(!live_tools::declared(wire, "guardian_approve"));
   assert(live_tools::declared(wire, "look_at"));
   assert(live_tools::declared(wire, "capture_photo"));
   assert(!live_tools::declared(wire, "rotate_forever"));
@@ -154,7 +166,7 @@ int main() {
       cJSON_GetObjectItemCaseSensitive(session_json, "delegation");
   auto *responses = cJSON_GetObjectItemCaseSensitive(delegation, "responses");
   assert(cJSON_GetArraySize(
-             cJSON_GetObjectItemCaseSensitive(responses, "tools")) == 5);
+             cJSON_GetObjectItemCaseSensitive(responses, "tools")) == expected_tools);
   cJSON_Delete(json);
   assert(live_session_destroy(session) == LIVE_OK);
   assert(live_tools::configure(nullptr, true, wire));

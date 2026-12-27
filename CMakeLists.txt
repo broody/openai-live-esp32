@@ -141,3 +141,30 @@ target_include_directories(stackchan_lights_tests PRIVATE examples/stackchan/mai
 target_compile_features(stackchan_lights_tests PRIVATE cxx_std_17)
 target_compile_options(stackchan_lights_tests PRIVATE -Wall -Wextra -Werror -Wpedantic -UNDEBUG)
 add_test(NAME stackchan_lights COMMAND stackchan_lights_tests)
+
+add_executable(stackchan_face_tests tests/test_stackchan_face.cpp)
+target_compile_features(stackchan_face_tests PRIVATE cxx_std_17)
+target_compile_options(stackchan_face_tests PRIVATE -Wall -Wextra -Werror -Wpedantic -UNDEBUG)
+add_test(NAME stackchan_face COMMAND stackchan_face_tests)
+
+# Exercise the exact same tool list with and without a linked guardian.
+add_executable(stackchan_guardian_tests tests/test_stackchan.cpp)
+target_include_directories(stackchan_guardian_tests PRIVATE examples/stackchan/main components/live_esp32)
+target_compile_definitions(stackchan_guardian_tests PRIVATE STACKCHAN_GUARDIAN=1)
+target_link_libraries(stackchan_guardian_tests PRIVATE live)
+target_compile_features(stackchan_guardian_tests PRIVATE cxx_std_17)
+target_compile_options(stackchan_guardian_tests PRIVATE -Wall -Wextra -Werror -Wpedantic -UNDEBUG)
+add_test(NAME stackchan_guardian_tools COMMAND stackchan_guardian_tests)
+
+# Use the host Opus ABI without requiring it for unrelated board tests.
+find_library(STACKCHAN_OPUS NAMES opus libopus.so.0)
+if(STACKCHAN_OPUS)
+    add_executable(stackchan_voice_tests tests/test_stackchan_voice.cpp)
+    target_include_directories(stackchan_voice_tests PRIVATE examples/stackchan/main components/live_esp32)
+    target_link_libraries(stackchan_voice_tests PRIVATE cjson "${STACKCHAN_OPUS}")
+    target_compile_features(stackchan_voice_tests PRIVATE cxx_std_17)
+    target_compile_options(stackchan_voice_tests PRIVATE -Wall -Wextra -Werror -Wpedantic -UNDEBUG)
+    add_test(NAME stackchan_voice COMMAND stackchan_voice_tests)
+else()
+    message(STATUS "Install libopus for the optional StackChan voice test")
+endif()

@@ -129,6 +129,21 @@ int main() {
   assert(!empty_arguments(nullptr));
   assert(!empty_arguments(std::string(129, ' ').c_str()));
 
+  // A second response in the same delegation cannot reopen the camera.
+  Batch stills;
+  assert(!stills.claim_photo());
+  assert(stills.set_delegation("first") && stills.begin("response-a"));
+  assert(stills.claim_photo() && !stills.claim_photo());
+  assert(stills.set_delegation("first") && stills.begin("response-b"));
+  assert(!stills.claim_photo());
+  stills.cancel();
+  assert(!stills.claim_photo());
+  assert(stills.begin("response-c") && !stills.claim_photo());
+  assert(stills.set_delegation("second") && stills.begin("response-d"));
+  assert(stills.claim_photo());
+  stills.clear();
+  assert(!stills.claim_photo());
+
   Batch batch;
   assert(batch.set_delegation("delegation-1"));
   assert(batch.matches("delegation-1") && !batch.matches("delegation-2"));

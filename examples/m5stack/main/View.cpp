@@ -1,4 +1,7 @@
 #include "Board.hpp"
+#ifdef STACKCHAN_FACE
+#include "Face.hpp"
+#endif
 #include "CaptionText.hpp"
 #include "CaptionFont.hpp"
 #include "TranscriptPage.hpp"
@@ -225,14 +228,21 @@ void view_init(const char *title, bool power_control) {
   auto *screen = lv_screen_active();
   lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
   lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
-  welcome = label(screen, 20, 55, 280, 0xE5E9EB);
+#ifdef STACKCHAN_FACE
+  const bool picker = live_esp32_dual();
+#else
+  const bool picker = false;
+#endif
+  welcome = label(screen, 20, picker ? 70 : 55, 280, 0xE5E9EB);
   text(welcome, title);
   lv_obj_set_style_text_align(welcome, LV_TEXT_ALIGN_CENTER, 0);
-  status_label = label(screen, 20, 90, 280, 0x82949B);
+  status_label = label(screen, 20, picker ? 104 : 90, 280, 0x82949B);
   lv_label_set_long_mode(status_label, LV_LABEL_LONG_WRAP);
   lv_obj_set_style_text_align(status_label, LV_TEXT_ALIGN_CENTER, 0);
   captions = area(screen, 8, 8, 304, CONTENT_HEIGHT);
-  usage = area(screen, 12, 10, 296, CONTENT_HEIGHT);
+  // Reserve the same idle selector row above a completed call's six rows.
+  const int row = picker ? 22 : 26;
+  usage = area(screen, 12, picker ? 55 : 10, 296, picker ? 134 : CONTENT_HEIGHT);
   for (unsigned i = 0; i < std::size(lines); ++i) {
     lines[i] = label(captions, 12, 0, LINE_WIDTH, profile->assistant);
     lv_obj_set_height(lines[i], caption_font->line_height);
@@ -244,8 +254,8 @@ void view_init(const char *title, bool power_control) {
     show(dots[i], false);
   }
   for (int i = 0; i < live_usage_view::ROW_COUNT; ++i) {
-    text(label(usage, 0, i * 26, 88, 0x82949B), live_usage_view::KEYS[i]);
-    values[i] = label(usage, 90, i * 26, 206, profile->assistant);
+    text(label(usage, 0, i * row, 88, 0x82949B), live_usage_view::KEYS[i]);
+    values[i] = label(usage, 90, i * row, 206, profile->assistant);
     lv_obj_set_style_text_font(values[i], &live_font_16, 0);
   }
   button = lv_button_create(screen);
@@ -302,6 +312,9 @@ void view_init(const char *title, bool power_control) {
   lv_obj_move_foreground(photo_label);
   show(captions, false);
   show(usage, false);
+#ifdef STACKCHAN_FACE
+  face::init(screen, button, bsp_display_get_input_dev());
+#endif
   bsp_display_unlock();
   view_update();
 }
@@ -353,6 +366,12 @@ void view_update() {
     controls_until_us = now + (state.busy ? 4000000 : 10000000);
     was_busy = state.busy;
   }
+#ifdef STACKCHAN_FACE
+  if (face::update(state, wifi_ready(), shown_photo || display_test)) {
+    bsp_display_unlock();
+    return;
+  }
+#endif
   const bool controls = !movie_loaded || now < controls_until_us;
   const bool final = !state.busy && state.usage.started;
   const bool movie =
@@ -374,6 +393,10 @@ void view_update() {
   }
   show(welcome, !state.active && !final && !movie);
   const char *status = wifi_ready() ? state.status : "Connecting Wi-Fi...";
+#ifdef STACKCHAN_FACE
+  if (live_esp32_dual() && !state.busy && !strcmp(status, "Ready - tap Start"))
+    status = "Swipe down for face";
+#endif
   show(status_label, !state.active && !final && !movie &&
                          strcmp(status, "Ready - tap Start") != 0);
   const bool conversation_visible = transcripts && !shown_photo;
@@ -391,6 +414,11 @@ void view_update() {
       hint =
           state.instant_ready ? "Ready  /  Power to start" : "Power to start";
     }
+#ifdef STACKCHAN_FACE
+    if (live_esp32_dual() && !state.busy && wifi_ready())
+      hint = !live_esp32_alternate() ? "Power starts OpenAI $" :
+             live_esp32_needs_setup() ? "XiaoZhi setup needed" : "Power starts XiaoZhi";
+#endif
     text(power_hint, hint);
     const uint32_t color = state.video_active ? profile->user : 0x9DAAB3;
     if (hint_color != color) {
@@ -430,6 +458,11 @@ void view_update() {
                          : wifi_ready() ? profile->start
                                         : 0x82949B;
   const char *control_text = state.busy ? "Stop" : "Start";
+#ifdef STACKCHAN_FACE
+  if (live_esp32_dual() && !state.busy)
+    control_text = !live_esp32_alternate() ? "Start OpenAI $" :
+                   live_esp32_needs_setup() ? "Setup needed" : "Start XiaoZhi";
+#endif
   if (strcmp(lv_label_get_text(button_text), control_text)) {
     text(button_text, control_text);
     lv_obj_center(button_text);

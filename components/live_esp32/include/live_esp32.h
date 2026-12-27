@@ -9,6 +9,22 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+/* The alternate provider has no reference to the API key, tools or camera.
+ * The low bit of mic_state is mute. The other bits detect a mute cycle
+ * even if it completes inside a blocking read or encode. */
+typedef struct {
+  bool (*cancelled)(void);
+  uint32_t (*mic_state)(void);
+  void (*ready)(void);
+  void (*traffic)(bool upload, unsigned peak);
+  void (*caption)(bool user, const char *text);
+} live_alternate_control_t;
+typedef const char *(*live_alternate_fn)(const live_alternate_control_t *);
+bool live_esp32_dual(void);
+bool live_esp32_alternate(void);
+bool live_esp32_needs_setup(void);
+bool live_esp32_select_alternate(bool enabled);
+
 /* Application-owned configuration must outlive this process-lifetime
  * controller. The controller owns peer lifecycle, events, and core calls;
  * the controller also sends queued microphone packets on that same thread.
@@ -89,6 +105,13 @@ typedef struct {
   esp_err_t (*exchange_sdp)(void *context, bool prepare, const char *offer,
                             char *answer, size_t capacity, size_t *length,
                             int *http_status);
+  /* Limit still capture to one call per backend delegation, across all of
+   * its tool continuations. Off by default for other examples. */
+  bool one_photo_per_delegation;
+  /* Poll fixed local notices from the controller. Never starts a session. */
+  const char *(*local_notice)(bool awake);
+  live_alternate_fn alternate_session;
+  bool alternate_needs_setup;
 } live_esp32_config_t;
 typedef enum {
   LIVE_STARTUP_CONTROL,

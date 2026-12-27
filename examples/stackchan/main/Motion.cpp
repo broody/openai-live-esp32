@@ -2,6 +2,7 @@
 // Hardware protocol adapted from M5Stack StackChan-BSP and FTServo (MIT).
 // See third_party/stackchan/ for notices and the pinned source reference.
 #include "Motion.hpp"
+#include "GuardianHooks.hpp"
 #include "Lights.hpp"
 #include "MotionPolicy.hpp"
 #include "bsp/m5stack_core_s3.h"
@@ -275,6 +276,15 @@ esp_err_t execute_tool(void *, const char *name, const char *arguments,
   if (!out || cap < 128 || !name || !arguments || !cancelled)
     return ESP_ERR_INVALID_ARG;
   out[0] = 0;
+#ifdef STACKCHAN_GUARDIAN
+  if (!strncmp(name, "guardian_", 9)) {
+    if (cancelled(context)) return ESP_ERR_INVALID_STATE;
+    const auto *state = guardian::tool(name, arguments);
+    if (!state) return ESP_ERR_INVALID_ARG;
+    snprintf(out, cap, "%s", state);
+    return ESP_OK;
+  }
+#endif
   Pose target;
   const bool query = !strcmp(name, "get_head_pose");
   const bool center = !strcmp(name, "center_head");

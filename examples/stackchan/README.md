@@ -36,9 +36,39 @@ and backend models (defaults `gpt-live-1.2` and `gpt-6-luna`). The app requests
 priority Responses delegation and hosted web search. Prompts and optional tool
 callbacks are configured in [`main/main.cpp`](main/main.cpp).
 
-This example opts into [Instant Connect and camera input](../../docs/core.md#instant-connect).
-Both are off by default in the SDK. The separate Cinema example keeps its
-touch controls, local movie playback and on-demand camera tool.
+The default OpenAI build uses [Instant Connect](../../docs/core.md#instant-connect).
+The camera stays off until a still is requested. The host build needs a native
+C++17 compiler to generate the face atlas.
+
+### Optional provider switch
+
+Choose a mode at build time. The selection is cached by CMake. Pass
+`-DSTACKCHAN_XIAOZHI=off` to return to the default OpenAI-only build.
+
+- `device` reads an existing WSS profile from the robot's `websocket` and
+  `board` NVS namespaces in read-only mode. Missing or unsupported settings
+  show **Setup needed** and block XiaoZhi Start. No provisioning, activation,
+  pairing changes, identity generation or OTA discovery are performed.
+- `header` uses an external `$LIVE_VOICE_PRIVATE_DIR/xiaozhi_config.h`.
+  Copy the [example](xiaozhi_config.h.example) there and supply an authorized
+  service's host, path, client UUID, optional raw bearer token, port and version.
+  Keep headers and resulting binaries private. Both modes also need the
+  standard OpenAI and Wi-Fi header.
+
+```sh
+idf.py -C examples/stackchan -DSTACKCHAN_XIAOZHI=device build
+```
+
+Dual builds boot with XiaoZhi selected and disable preconnection and Instant
+Connect. An explicit Start sends the station MAC, client ID, protocol version
+and any configured bearer token to the selected XiaoZhi endpoint over WSS.
+Only use a trusted endpoint. The adapter implements the
+[XiaoZhi WebSocket protocol](https://github.com/78/xiaozhi-esp32/blob/v2.5.2/docs/websocket.md)
+with mono Opus audio and captions. It ignores remote tool calls and has no
+camera or servo controls. Model choice, authorization and billing depend on the
+service. A failed connection ends the attempt without switching providers.
+
+### Hardware setup
 
 Connect USB to the **base**, place the robot upright with room for its head to
 move, and identify its serial port. M5Stack recommends the base port so head
@@ -68,42 +98,44 @@ apply here.
 
 ## Using the app
 
-1. Wait for Wi-Fi. **Ready** indicates a prepared connection. A short press
-   of the side **Power** button starts a session even if preparation is still
-   pending. Holding Power retains the normal hardware shutdown behavior.
-2. Speak when **Standby** appears. The microphone stays connected in standby.
-   **Live** and **Camera on** indicate an awake conversation with camera input.
-   Cyan and gold captions paginate as you talk.
-3. After 30 seconds of inactivity, the camera stops and speech wakes the same
-   session. Briefly press Power again to close it, cancel motion and show usage.
-   If the power controller cannot be initialized, the touch controls remain available.
+1. Swipe up from the animated face for controls and captions. In a dual
+   build tap **XiaoZhi** or **OpenAI $** while idle. The check mark shows the
+   current choice. Selection is held in RAM and never starts a call.
+2. Briefly press the side **Power** button to start or stop the selected
+   service. Holding it retains the hardware shutdown behavior. If the power
+   controller is unavailable, use the on-screen Start and Stop controls.
+3. Swipe down to see the face. The eyes look forward and the mouth follows
+   speaker playback. Swiping between pages leaves the session running.
+   The provider picker is hidden throughout a call, including standby.
+4. In OpenAI standby, speak to wake the session. The microphone stays
+   connected. After 30 seconds of inactivity, speech can wake the same session
+   again. Ask for a photo to inspect the current view. At most one still per
+   delegation goes to Responses. Live camera streaming is disabled.
 
-While awake, the app samples the front camera at up to one 320 × 240 frame
-per second. It compares small regions against the last encoded image before
-converting or compressing pixels. A change in color, brightness, or texture
-can trigger a frame. A still scene refreshes about every three seconds.
-Small or brief changes can be missed. This is intended for visual questions,
-not continuous tracking.
-
-The camera worker reads directly from the driver buffer, reuses the H.264
-encoder and its workspace, and produces an independent keyframe on each
-send. Mute, standby and Stop cancel pending video and release camera and
-encoder resources after the current capture. Waking starts with a fresh
-image. A separate requested still photo appears for
-two seconds on screen and goes to the Responses backend. A transient timeout
-on a still capture is retried once after 100 ms. The live video path skips
-failed frames. The app saves no camera footage to the SD card.
-
-Try:
+Try these requests with OpenAI:
 
 - “What am I showing you?”
 - “Look a little left, take a photo, and describe what you see.”
-- “Look around and tell me what's on the desk.”
 - “Bring your head back to the center.”
 
 Only the head moves; this base has no drive wheels. There is no continuous
 camera tracking, autonomous roaming, wake-word detection, or acoustic echo
 cancellation. NFC, infrared, and the top touch panel are not initialized.
+
+### Optional native guardian
+
+A normal build has no guardian tools or signer. To link a trusted local module
+pass `-DSTACKCHAN_GUARDIAN_DIR=/absolute/path`. Its `guardian.cmake` runs in
+the main component and adds the module sources to `${COMPONENT_LIB}`. Implement
+[GuardianHooks.hpp](main/GuardianHooks.hpp) and supply `GuardianPrompts.hpp`
+with `STACKCHAN_GUARDIAN_INSTRUCTIONS` and `STACKCHAN_GUARDIAN_RESPONSES`
+string literals for the two OpenAI prompts.
+
+The only delegated guardian tools are `guardian_status`,
+`guardian_request_status` and `guardian_review`. Each takes an empty object.
+Only native controls should decide a request. Return bounded status or open the
+local review within five seconds. Keep I/O and signing on a separate task.
+Send only brief state changes to an awake session and discard stale notices.
 
 ## Transcript lights
 
@@ -174,8 +206,9 @@ The additional commands are:
 | `live quiet on` / `live quiet off` | Enable/disable silent diagnostic audio: zero microphone and speaker PCM while keeping capture, encoding, transport, decoding and I²S writes running |
 | `live lights` | Report LED availability, transcript activity, writes/errors, timing and controller RAM readback |
 | `live toggle` | Exercise the same action as a short press without changing PMIC registers |
-| `live preconnect-off` / `live preconnect-on` | Compare ordinary startup and Instant Connect while idle |
-| `live status` | Check ticket readiness and use, camera state, sent frames, intentional skips and errors |
+| `live preconnect-off` / `live preconnect-on` | Compare ordinary startup and Instant Connect while idle in OpenAI-only builds |
+| `live status` | Check provider, profile availability, ticket readiness, still captures and errors |
+| `live face` | Report face animation and picker visibility |
 | `live lights-demo` | Idle-only 18-second silent cyan/gold preview; cancels if a voice session starts |
 | `live lights off` / `live lights on` | Disable/enable transcript lighting; off fades to black |
 | `live head pose` | Read feedback without moving |
@@ -218,24 +251,23 @@ handling. Tests also cover power-key debounce, long holds, RGB conversion,
 scene changes and periodic refresh,
 ticket expiry, session ID binding, SDP negotiation and H.264 packetization.
 
+The native suite also checks the face, still-photo limit and both guardian
+tool configurations. Install host libopus before configuring CMake to include
+the `stackchan_voice` test for routing, profile parsing and simulated audio.
+These tests require no account or robot.
+
 ### Device smoke test
 
-1. With the console attached, run `live status`. Verify `power=1` and
-   `instant_ready=1` while idle. A prepared connection does not guarantee
-   access to the selected model. Wait for `session.started` after starting.
-2. Click Power briefly. Check `instant_used=1` and `camera=0` in Standby.
-   Ask the robot to remember a phrase, then describe an object you show it.
-   Check for increasing `video` counts, no `errors` and no audio queue drops.
-   Hold the scene still and watch `skipped` rise. Move the object and verify
-   that the view updates. The final log includes encrypted video bytes
-   and packets, excluding UDP, IP, and Wi-Fi overhead.
-3. Run `live mute`, confirm camera traffic stops, then run `live unmute`.
-   Wait 30 seconds after the reply for Standby. Check the camera stays off.
-   Ask for the phrase and verify the same session wakes and resumes video.
-4. Click Power again and verify the session closes. To test ordinary startup,
-   run `live preconnect-off` while idle and repeat with `instant_used=0`.
-   Run `live preconnect-on` to re-enable preparation. The USB command
-   `live toggle` exercises the same app action as Power.
+1. Run `live status` and `live face` while idle. Swipe up and back. On dual
+   builds switch providers while idle and verify that no call starts.
+2. Only with permission to make a metered call, select OpenAI and briefly
+   press Power. Watch for Standby. Speak and check captions and mouth motion.
+   Check that `camera=0` and `video=0` remain unchanged.
+3. Request a photo of a non-sensitive object. Verify the still preview and
+   the `photos` count. Check that mute and unmute work, then stop with Power.
+4. For a configured XiaoZhi service, test audio separately with permission.
+   Confirm that the picker stays hidden until Stop and that a failed start
+   leaves the same provider selected.
 
 The CoreS3 drivers and software H.264 encoder are pinned in
 [`dependencies.lock`](dependencies.lock). Register/protocol adaptations retain

@@ -177,7 +177,7 @@ uses 240 ms. See each device guide for its validation status.
 | Waveshare ESP32-S3-Touch-AMOLED-1.8 V2 | Built-in microphone/speaker; 368 × 448 AMOLED | Touch Start/Stop; USB commands and screen mirror | [Waveshare guide](examples/waveshare/README.md) |
 | Waveshare ESP32-S3-Touch-AMOLED-1.75 | Built-in microphones; SPK connector for an external speaker; round 466 × 466 AMOLED | Touch Start/Stop; USB commands and idle screenshots | [Round Waveshare guide](examples/waveshare_round/README.md) |
 | M5Stack CoreS3 LITE | Built-in microphones/speaker and camera; 320 × 240 LCD | Touch Start/Stop; USB commands | [M5Stack guide](examples/m5stack/README.md) |
-| M5Stack StackChan (K151) | CoreS3 microphones/speaker/camera and LCD; feedback pan/tilt servos | Short power press, Instant Connect, speech wake, live camera and head movement | [StackChan guide](examples/stackchan/README.md) |
+| M5Stack StackChan (K151) | CoreS3 microphones/speaker/camera and LCD; feedback pan/tilt servos | Animated face, on-demand photos, head movement and optional XiaoZhi voice | [StackChan guide](examples/stackchan/README.md) |
 | M5Stack StackChan Cinema (K151, separate example) | Silent SD-card films with on-device semantic search, plus the same voice/camera/motion tools | Touch the film to reveal Start/Stop; transcript-driven scenes | [Cinema guide](examples/stackchan_cinema/README.md) |
 | ESP-Mosaico (ESP32-S31) | Microphone/speaker, 480 × 480 AMOLED, camera and interaction modules, IMU and haptics | Touch/AI/left-button Start/Stop; right-button mute; voice-directed camera, sensors, lights and infrared | [Mosaico guide](examples/mosaico/README.md) |
 | Sonatino 3.1.x | External CTIA headset with mic; no display | BOOT release starts while idle; RESET reboots; USB `live stop` closes gracefully | [Sonatino guide](examples/sonatino/README.md) |
@@ -232,14 +232,12 @@ shared. See the [build and flash guide](examples/m5stack/README.md).
 
 ## StackChan example app
 
-[`examples/stackchan`](examples/stackchan) adds camera-guided head movement to
-M5Stack's **StackChan K151**. Briefly press Power to activate a prepared
-connection, then speak to wake it. Ask “What am I holding?” for a live camera
-answer. The camera pauses during standby. The Responses backend can also read
-the head pose, move the pan/tilt servos, and capture a fresh photo. The example reuses the CoreS3 audio, camera,
-and display implementation. Servo feedback, conservative angle/speed limits,
-cancellation, and fault handling stay in its board layer. The base does not
-drive. See the [hardware, setup, and tool guide](examples/stackchan/README.md).
+[`examples/stackchan`](examples/stackchan) adds an animated face to M5Stack's
+**StackChan K151**. Swipe up for controls and captions. Swipe down to return
+to the face. Press Power briefly to start or stop voice chat. OpenAI supports
+pan/tilt and a fresh still photo on request. Optional dual builds let you
+choose OpenAI or a XiaoZhi WebSocket service while idle. See the
+[hardware, setup and tool guide](examples/stackchan/README.md).
 
 ## StackChan cinema example
 

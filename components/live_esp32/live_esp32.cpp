@@ -1,4 +1,5 @@
 #include "live_esp32.h"
+#include "VoiceRoute.hpp"
 #include "client_tools.hpp"
 #include "https_transport.hpp"
 #include "instant_connect.hpp"
@@ -66,7 +67,11 @@ std::atomic<uint32_t> network_generation{0};
 live_https::Preconnect<live_https::TlsTransport> preconnection;
 using PreconnectState = decltype(preconnection)::State;
 std::atomic<bool> preconnect_ready{false}, preconnect_pending{false};
-std::atomic<bool> initialized{false}, starting{false}, stop{false},
+VoiceRoute route;
+auto &starting = route.busy;
+uint32_t requested_network;
+std::atomic<uint32_t> alternate_mic{0};
+std::atomic<bool> initialized{false}, stop{false},
     muted{false};
 std::atomic<bool> audio_running{false}, capture_done{true}, playback_done{true};
 std::atomic<bool> connected{false}, failed{false};
@@ -201,6 +206,8 @@ void photo_worker(void *) {
     if (!job.diagnostic && tool_cancelled(&job))
       job.error = "Tool cancelled before execution.";
     if (job.is_photo) {
+      if (!job.diagnostic && config.one_photo_per_delegation && muted)
+        job.error = "Camera unavailable while muted.";
       auto *jpeg = static_cast<uint8_t *>(heap_caps_malloc(
           live_photo::MAX_JPEG_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
       job.result = job.error ? ESP_ERR_INVALID_ARG
@@ -338,6 +345,15 @@ void service_photos() {
                          live_session_state(session) == LIVE_ACTIVE;
     uint32_t send_us = 0;
     if (!job.diagnostic && current) {
+      // The controller can mute or enter standby during sensor warmup.
+      // Replace any pending image with a text-only tool result in that case.
+      if (config.one_photo_per_delegation && job.is_photo && !job.error &&
+          (muted || live_session_in_standby(session))) {
+        job.result = ESP_ERR_INVALID_STATE;
+        job.length = live_photo::output(
+            job.call_id, nullptr, 0, 0, "Photo withheld during mute or standby.",
+            job.output, LIVE_MAX_JSON_BYTES);
+      }
       const int64_t began = esp_timer_get_time();
       const auto result =
           job.length
@@ -403,6 +419,11 @@ void service_photos() {
       if (photo_attempts >= live_photo::MAX_CAPTURES_PER_SESSION)
         photo_job.error = "Camera capture limit reached. Start a new session "
                           "for more photos.";
+      else if (config.one_photo_per_delegation &&
+               (muted || live_session_in_standby(session)))
+        photo_job.error = "Camera unavailable in standby or while muted.";
+      else if (config.one_photo_per_delegation && !photo_batch->claim_photo())
+        photo_job.error = "One photo per request. Wait for a new user request.";
       else
         ++photo_attempts;
     }
@@ -1300,6 +1321,56 @@ void idle_instant() {
   }
 }
 
+void run_alternate() {
+  portENTER_CRITICAL(&status_lock);
+  status = {};
+  status.busy = status.network_required = true;
+  live_captions::clear(transcripts);
+  status.transcript_revision = transcripts.revision;
+  portEXIT_CRITICAL(&status_lock);
+  message("Connecting XiaoZhi");
+  const live_alternate_control_t controls{
+      [] {
+        return stop || !(requested_network & 1u) ||
+               network_generation.load() != requested_network;
+      },
+      [] { return alternate_mic.load(); },
+      [] {
+        portENTER_CRITICAL(&status_lock);
+        status.active = true;
+        status.muted = alternate_mic.load() & 1u;
+        portEXIT_CRITICAL(&status_lock);
+        message("XiaoZhi connected");
+      },
+      [](bool upload, unsigned peak) {
+        portENTER_CRITICAL(&status_lock);
+        if (upload) {
+          ++status.sent_packets;
+          status.mic_peak = peak;
+        } else {
+          ++status.received_packets;
+          status.played_samples += 1440;
+        }
+        portEXIT_CRITICAL(&status_lock);
+      },
+      [](bool user, const char *text) {
+        const uint32_t ms = (esp_timer_get_time() - requested_at_us) / 1000;
+        portENTER_CRITICAL(&status_lock);
+        live_captions::append(transcripts, user ? LIVE_SPEAKER_USER :
+                                                 LIVE_SPEAKER_ASSISTANT,
+                              text, ms, ms);
+        status.transcript_revision = transcripts.revision;
+        portEXIT_CRITICAL(&status_lock);
+      }};
+  const char *result = controls.cancelled() ? "XiaoZhi offline"
+                                            : config.alternate_session(&controls);
+  message(stop ? "XiaoZhi stopped" : result);
+  portENTER_CRITICAL(&status_lock);
+  status.active = status.network_required = status.busy = status.muted = false;
+  portEXIT_CRITICAL(&status_lock);
+  starting = false;
+}
+
 void run_session() {
   ESP_LOGI(TAG,
            "resources phase=before heap=%lu internal=%lu largest=%lu tasks=%u",
@@ -1365,6 +1436,7 @@ void run_session() {
     mark_startup(LIVE_STARTUP_AUDIO_READY);
     bool applied_mute = false;
     live_voice::StartupGreeting greeting;
+    if (config.local_notice) config.local_notice(false);
     bool closing = false;
     int64_t close_deadline = 0;
     deadline = esp_timer_get_time() + 30000000;
@@ -1428,6 +1500,12 @@ void run_session() {
       if (closing && esp_timer_get_time() > close_deadline) {
         message("Closed locally - final event timed out");
         break;
+      }
+      if (config.local_notice) {
+        const bool awake = state == LIVE_ACTIVE && !closing && !failed &&
+            !stop && !muted && !applied_mute && !live_session_in_standby(session);
+        const auto *text = config.local_notice(awake);
+        if (awake && text) live_session_commentary(session, text);
       }
       const auto greeting_result =
           greeting.poll(state, stop.load() || closing || failed.load() ||
@@ -1837,7 +1915,7 @@ void control(void *) {
         publish_preconnect();
         audio_diagnostic();
       } else
-        run_session();
+        route.dispatch(run_session, run_alternate);
     } else {
       vTaskPrioritySet(nullptr, 2);
       if (config.instant_connect && preconnect_enabled) {
@@ -1891,6 +1969,7 @@ esp_err_t live_esp32_init(const live_esp32_config_t *cfg) {
       !live_tools::configure(cfg->tools_json, cfg->capture_photo, tools_json))
     return ESP_ERR_INVALID_ARG;
   config = *cfg;
+  route.init(config.alternate_session != nullptr, config.alternate_needs_setup);
   if (!config.model)
     config.model = LIVE_DEFAULT_MODEL;
   if (!tools_json.empty()) {
@@ -1950,15 +2029,38 @@ esp_err_t live_esp32_init(const live_esp32_config_t *cfg) {
   message("Ready - tap Start");
   return ESP_OK;
 }
+bool live_esp32_dual(void) {
+  return initialized && !route.allow_preconnect();
+}
+bool live_esp32_alternate(void) {
+  return initialized && route.selected();
+}
+bool live_esp32_needs_setup(void) {
+  return initialized && route.needs_setup();
+}
+bool live_esp32_select_alternate(bool enabled) {
+  return initialized && route.select(enabled, [] {
+    // Drop the previous provider's captions and final usage page before
+    // releasing the start gate. No service is contacted on selection.
+    portENTER_CRITICAL(&status_lock);
+    status = {};
+    live_captions::clear(transcripts);
+    status.transcript_revision = transcripts.revision;
+    strcpy(status.status, "Ready - tap Start");
+    portEXIT_CRITICAL(&status_lock);
+  });
+}
+
 esp_err_t live_esp32_start(void) {
-  bool expected = false;
-  if (!initialized || !starting.compare_exchange_strong(expected, true))
+  if (!initialized || !route.begin())
     return ESP_ERR_INVALID_STATE;
   stop = false;
   test_audio = false;
   test_jitter = false;
   test_peer = false;
   requested_at_us = esp_timer_get_time();
+  requested_network = network_generation.load();
+  alternate_mic = 0;
   request_pending = true;
   xSemaphoreGive(control_wake);
   return ESP_OK;
@@ -2016,10 +2118,20 @@ void live_esp32_stop(void) {
 }
 void live_esp32_mute(bool value) {
   muted = value;
+  if (live_esp32_alternate()) {
+    portENTER_CRITICAL(&status_lock);
+    const auto previous = alternate_mic.load();
+    if (bool(previous & 1u) != value)
+      alternate_mic = ((previous + 2u) & ~1u) | uint32_t(value);
+    if (status.active) status.muted = value;
+    portEXIT_CRITICAL(&status_lock);
+  }
   if (initialized)
     xSemaphoreGive(control_wake);
 }
 void live_esp32_preconnect(bool enabled) {
+  // A dual build must never contact either provider before explicit Start.
+  if (!initialized || !route.allow_preconnect()) return;
   // A quick disable/re-enable must invalidate an in-flight preparation,
   // even when both requests arrive before the controller next runs.
   if (!enabled && preconnect_enabled.exchange(false))
@@ -2115,6 +2227,7 @@ void live_esp32_log_diagnostics(void) {
 }
 
 esp_err_t live_esp32_photo_test(void) {
+  if (live_esp32_alternate() && starting) return ESP_ERR_INVALID_STATE;
   if (!initialized || !photo_task || !config.capture_photo)
     return ESP_ERR_NOT_SUPPORTED;
   auto expected = PhotoPhase::idle;
